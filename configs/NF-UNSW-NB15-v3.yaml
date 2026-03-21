@@ -39,4 +39,4 @@ dropout:
 positional_encoding:
   value: None
 fraction:
-  value: null
+  value: 0.2
