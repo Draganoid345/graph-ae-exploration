@@ -93,7 +93,7 @@ def main(run):
         torch.cuda.reset_peak_memory_stats()
     cpu_count = os.cpu_count()
     # recommended_workers = min(cpu_count, 6) if cpu_count is not None else 0
-    recommended_workers = 2
+    recommended_workers = 0
     if start_epoch >= config.num_epochs or config.test:
         print("Model already trained")
         test_loader = LinkNeighborLoader(
@@ -105,7 +105,7 @@ def main(run):
             shuffle=shuffle,
             num_workers=recommended_workers,
             pin_memory=True,
-            persistent_workers=True,
+            persistent_workers=False,
             drop_last=False,
         )
     else:
@@ -118,7 +118,7 @@ def main(run):
             shuffle=shuffle,
             num_workers=recommended_workers,
             pin_memory=True,
-            persistent_workers=True,
+            persistent_workers=False,
             drop_last=True,
         )
         val_loader = LinkNeighborLoader(
@@ -130,7 +130,7 @@ def main(run):
             shuffle=shuffle,
             num_workers=recommended_workers,
             pin_memory=True,
-            persistent_workers=True,
+            persistent_workers=False,
             drop_last=True,
         )
         test_loader = LinkNeighborLoader(
@@ -142,7 +142,7 @@ def main(run):
             shuffle=shuffle,
             num_workers=recommended_workers,
             pin_memory=True,
-            persistent_workers=True,
+            persistent_workers=False,
             drop_last=False,
         )
         print("Starting training...")
