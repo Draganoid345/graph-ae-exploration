@@ -11,7 +11,7 @@ class SAGELayer(MessagePassing):
         self.fc_edge = nn.Linear(ndim_in * 2, edim_out)
         self.relu = nn.ReLU()
         self.dropout = nn.Dropout(dropout_rate)
-        self.agg_type : str = agg_type
+        self.agg_type: str = agg_type
         self.reset_parameters()
 
     def reset_parameters(self):
@@ -100,6 +100,36 @@ class SinusoidalPositionalEncoding(nn.Module):
 
     def forward(self, x):
         return x + self.pe[: x.size(1), :]
+
+
+class FCAutoencoder(nn.Module):
+    def __init__(self, input_dim, embed_dim, dropout):
+        super().__init__()
+        self.fc_encoder = nn.Sequential(
+            nn.Linear(input_dim, embed_dim),
+            nn.ReLU(),
+            nn.Linear(embed_dim, embed_dim),
+            nn.ReLU(),
+        )
+        self.fc_decoder = nn.Sequential(
+            nn.Linear(embed_dim, embed_dim),
+            nn.ReLU(),
+            nn.Linear(embed_dim, input_dim),
+        )
+        self.dropout = nn.Dropout(dropout)
+        self._initialize_weights()
+
+    def _initialize_weights(self):
+        for module in self.modules():
+            if isinstance(module, nn.Linear):
+                nn.init.xavier_uniform_(module.weight)
+                nn.init.zeros_(module.bias)
+
+    def forward(self, src, padding_mask=None):
+        z = self.fc_encoder(src)
+        z = self.dropout(z)
+        output = self.fc_decoder(z)
+        return output
 
 
 class TransformerAutoencoder(nn.Module):
@@ -212,19 +242,25 @@ class GraphIDS(nn.Module):
         positional_encoding=None,
         agg_type="mean",
         mask_ratio=0.15,
+        ae_type="transformer",
     ):
         super().__init__()
         self.encoder = SAGELayer(ndim_in, edim_in, edim_out, agg_type, dropout)
-        self.transformer = TransformerAutoencoder(
-            edim_out,
-            embed_dim,
-            num_heads,
-            num_layers,
-            ae_dropout,
-            window_size,
-            positional_encoding,
-            mask_ratio,
-        )
+        if ae_type == "transformer":
+            self.transformer = TransformerAutoencoder(
+                edim_out,
+                embed_dim,
+                num_heads,
+                num_layers,
+                ae_dropout,
+                window_size,
+                positional_encoding,
+                mask_ratio,
+            )
+        elif ae_type == "fc":
+            self.transformer = FCAutoencoder(edim_out, embed_dim, ae_dropout)
+        else:
+            raise ValueError(f"Unsupported AE type: {ae_type}")
 
     def save_checkpoint(self, path, optimizer=None, epoch=0, threshold=None):
         checkpoint = {

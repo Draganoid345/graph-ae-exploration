@@ -40,3 +40,5 @@ positional_encoding:
   value: None
 fraction:
   value: 0.2
+ae_type:
+  value: fc

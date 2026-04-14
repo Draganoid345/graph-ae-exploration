@@ -59,6 +59,7 @@ def main(run):
         positional_encoding=config.positional_encoding,
         agg_type=config.agg_type,
         mask_ratio=config.mask_ratio,
+        ae_type=config.ae_type,
     ).to(device)
 
     optimizer = torch.optim.AdamW(
