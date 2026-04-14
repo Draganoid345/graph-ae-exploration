@@ -60,6 +60,7 @@ def main(run):
         agg_type=config.agg_type,
         mask_ratio=config.mask_ratio,
         ae_type=config.ae_type,
+        kl_weight=config.kl_weight,
     ).to(device)
 
     optimizer = torch.optim.AdamW(
@@ -243,6 +244,7 @@ if __name__ == "__main__":
             "dropout": args.dropout,
             "positional_encoding": args.positional_encoding,
             "fraction": args.fraction,
+            "kl_weight": args.kl_weight,
         }
     if not args.wandb:
         os.environ["WANDB_MODE"] = "offline"

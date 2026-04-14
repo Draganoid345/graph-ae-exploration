@@ -55,7 +55,11 @@ def train_encoder(
             accumulated_loss = torch.tensor(0.0, device=device)
             seq_count = 0
             for ae_batch, mask in ae_train_loader:
-                outputs = model.transformer(ae_batch, mask)
+                result = model.transformer(ae_batch, mask)
+                if model.ae_type == "vae":
+                    outputs, mu, logvar = result
+                else:
+                    outputs = result
                 # NOTE ON IMPLEMENTATION:
                 # We purposefully do not detach the target embedding here.
                 # Empirically, we observed that allowing gradients to flow through
@@ -65,6 +69,11 @@ def train_encoder(
                 # during training.
                 loss = criterion(outputs, ae_batch)
                 loss = torch.sum(loss * mask) / torch.sum(mask)
+                if model.ae_type == "vae":
+                    kl_loss = -0.5 * torch.mean(
+                        1 + logvar - mu.pow(2) - logvar.exp()
+                    )
+                    loss = loss + model.kl_weight * kl_loss
                 accumulated_loss += loss
                 seq_count += 1
 
@@ -195,7 +204,11 @@ def validate(model, val_loader, ae_batch_size, window_size, device):
             accumulated_loss = torch.tensor(0.0, device=device)
             seq_count = 0
             for ae_batch, mask in ae_val_loader:
-                outputs = model.transformer(ae_batch, mask)
+                result = model.transformer(ae_batch, mask)
+                if model.ae_type == "vae":
+                    outputs, _, _ = result
+                else:
+                    outputs = result
                 loss = criterion(outputs, ae_batch)
                 loss = torch.sum(loss * mask) / torch.sum(mask)
                 accumulated_loss += loss
@@ -236,7 +249,11 @@ def test(model, test_loader, ae_batch_size, window_size, device, threshold):
                 collate_fn=collate_fn,
             )
             for ae_batch, mask in ae_test_loader:
-                outputs = model.transformer(ae_batch, mask)
+                result = model.transformer(ae_batch, mask)
+                if model.ae_type == "vae":
+                    outputs, _, _ = result
+                else:
+                    outputs = result
                 batch_errors = calculate_errors(outputs, ae_batch, mask)
                 errors.append(batch_errors.cpu())
     labels = torch.cat(labels)

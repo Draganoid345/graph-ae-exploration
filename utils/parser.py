@@ -186,3 +186,9 @@ class Parser(argparse.ArgumentParser):
             default=512,
             help="Window size for the anomaly detection algorithm",
         )
+        self.add_argument(
+            "--kl_weight",
+            type=float,
+            default=1.0,
+            help="Weight for KL divergence loss in VAE (beta-VAE)",
+        )

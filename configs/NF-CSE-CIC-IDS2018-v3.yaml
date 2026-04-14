@@ -42,3 +42,5 @@ fraction:
   value: 0.2
 ae_type:
   value: fc
+kl_weight:
+  value: 1.0

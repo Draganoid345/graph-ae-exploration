@@ -132,6 +132,48 @@ class FCAutoencoder(nn.Module):
         return output
 
 
+class VAEAutoencoder(nn.Module):
+    def __init__(self, input_dim, embed_dim, dropout):
+        super().__init__()
+        self.encoder = nn.Sequential(
+            nn.Linear(input_dim, embed_dim),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(embed_dim, embed_dim),
+            nn.ReLU(),
+        )
+        self.fc_mu = nn.Linear(embed_dim, embed_dim)
+        self.fc_logvar = nn.Linear(embed_dim, embed_dim)
+        self.decoder = nn.Sequential(
+            nn.Linear(embed_dim, embed_dim),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(embed_dim, input_dim),
+        )
+        self._initialize_weights()
+
+    def _initialize_weights(self):
+        for module in self.modules():
+            if isinstance(module, nn.Linear):
+                nn.init.xavier_uniform_(module.weight)
+                nn.init.zeros_(module.bias)
+
+    def reparameterize(self, mu, logvar):
+        if self.training:
+            std = torch.exp(0.5 * logvar)
+            eps = torch.randn_like(std)
+            return mu + std * eps
+        return mu
+
+    def forward(self, src, padding_mask=None):
+        h = self.encoder(src)
+        mu = self.fc_mu(h)
+        logvar = self.fc_logvar(h)
+        z = self.reparameterize(mu, logvar)
+        output = self.decoder(z)
+        return output, mu, logvar
+
+
 class TransformerAutoencoder(nn.Module):
     def __init__(
         self,
@@ -243,8 +285,11 @@ class GraphIDS(nn.Module):
         agg_type="mean",
         mask_ratio=0.15,
         ae_type="transformer",
+        kl_weight=1.0,
     ):
         super().__init__()
+        self.ae_type = ae_type
+        self.kl_weight = kl_weight
         self.encoder = SAGELayer(ndim_in, edim_in, edim_out, agg_type, dropout)
         if ae_type == "transformer":
             self.transformer = TransformerAutoencoder(
@@ -259,6 +304,8 @@ class GraphIDS(nn.Module):
             )
         elif ae_type == "fc":
             self.transformer = FCAutoencoder(edim_out, embed_dim, ae_dropout)
+        elif ae_type == "vae":
+            self.transformer = VAEAutoencoder(edim_out, embed_dim, ae_dropout)
         else:
             raise ValueError(f"Unsupported AE type: {ae_type}")
 
