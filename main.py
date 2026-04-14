@@ -61,6 +61,8 @@ def main(run):
         mask_ratio=config.mask_ratio,
         ae_type=config.ae_type,
         kl_weight=config.kl_weight,
+        sparsity_weight=config.sparsity_weight,
+        target_sparsity=config.target_sparsity,
     ).to(device)
 
     optimizer = torch.optim.AdamW(
@@ -245,6 +247,8 @@ if __name__ == "__main__":
             "positional_encoding": args.positional_encoding,
             "fraction": args.fraction,
             "kl_weight": args.kl_weight,
+            "sparsity_weight": args.sparsity_weight,
+            "target_sparsity": args.target_sparsity,
         }
     if not args.wandb:
         os.environ["WANDB_MODE"] = "offline"

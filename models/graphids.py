@@ -132,6 +132,66 @@ class FCAutoencoder(nn.Module):
         return output
 
 
+class SparseAutoencoder(nn.Module):
+    def __init__(self, input_dim, embed_dim, dropout):
+        super().__init__()
+        self.encoder = nn.Sequential(
+            nn.Linear(input_dim, embed_dim),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(embed_dim, embed_dim),
+            nn.ReLU(),
+        )
+        self.decoder = nn.Sequential(
+            nn.Linear(embed_dim, embed_dim),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(embed_dim, input_dim),
+        )
+        self._initialize_weights()
+
+    def _initialize_weights(self):
+        for module in self.modules():
+            if isinstance(module, nn.Linear):
+                nn.init.xavier_uniform_(module.weight)
+                nn.init.zeros_(module.bias)
+
+    def forward(self, src, padding_mask=None):
+        z = self.encoder(src)
+        output = self.decoder(z)
+        return output, z
+
+
+class KLSparseAutoencoder(nn.Module):
+    def __init__(self, input_dim, embed_dim, dropout):
+        super().__init__()
+        self.encoder = nn.Sequential(
+            nn.Linear(input_dim, embed_dim),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(embed_dim, embed_dim),
+            nn.Sigmoid(),
+        )
+        self.decoder = nn.Sequential(
+            nn.Linear(embed_dim, embed_dim),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(embed_dim, input_dim),
+        )
+        self._initialize_weights()
+
+    def _initialize_weights(self):
+        for module in self.modules():
+            if isinstance(module, nn.Linear):
+                nn.init.xavier_uniform_(module.weight)
+                nn.init.zeros_(module.bias)
+
+    def forward(self, src, padding_mask=None):
+        z = self.encoder(src)
+        output = self.decoder(z)
+        return output, z
+
+
 class VAEAutoencoder(nn.Module):
     def __init__(self, input_dim, embed_dim, dropout):
         super().__init__()
@@ -286,10 +346,14 @@ class GraphIDS(nn.Module):
         mask_ratio=0.15,
         ae_type="transformer",
         kl_weight=1.0,
+        sparsity_weight=1e-3,
+        target_sparsity=0.05,
     ):
         super().__init__()
         self.ae_type = ae_type
         self.kl_weight = kl_weight
+        self.sparsity_weight = sparsity_weight
+        self.target_sparsity = target_sparsity
         self.encoder = SAGELayer(ndim_in, edim_in, edim_out, agg_type, dropout)
         if ae_type == "transformer":
             self.transformer = TransformerAutoencoder(
@@ -306,6 +370,10 @@ class GraphIDS(nn.Module):
             self.transformer = FCAutoencoder(edim_out, embed_dim, ae_dropout)
         elif ae_type == "vae":
             self.transformer = VAEAutoencoder(edim_out, embed_dim, ae_dropout)
+        elif ae_type == "sparse":
+            self.transformer = SparseAutoencoder(edim_out, embed_dim, ae_dropout)
+        elif ae_type == "kl_sparse":
+            self.transformer = KLSparseAutoencoder(edim_out, embed_dim, ae_dropout)
         else:
             raise ValueError(f"Unsupported AE type: {ae_type}")
 

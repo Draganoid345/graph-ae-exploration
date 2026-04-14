@@ -192,3 +192,15 @@ class Parser(argparse.ArgumentParser):
             default=1.0,
             help="Weight for KL divergence loss in VAE (beta-VAE)",
         )
+        self.add_argument(
+            "--sparsity_weight",
+            type=float,
+            default=1e-3,
+            help="Weight for L1 sparsity penalty in Sparse Autoencoder",
+        )
+        self.add_argument(
+            "--target_sparsity",
+            type=float,
+            default=0.05,
+            help="Target sparsity (rho) for KL Sparse Autoencoder",
+        )

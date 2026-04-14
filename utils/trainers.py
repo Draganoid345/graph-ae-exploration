@@ -58,6 +58,8 @@ def train_encoder(
                 result = model.transformer(ae_batch, mask)
                 if model.ae_type == "vae":
                     outputs, mu, logvar = result
+                elif model.ae_type in ("sparse", "kl_sparse"):
+                    outputs, z = result
                 else:
                     outputs = result
                 # NOTE ON IMPLEMENTATION:
@@ -74,6 +76,17 @@ def train_encoder(
                         1 + logvar - mu.pow(2) - logvar.exp()
                     )
                     loss = loss + model.kl_weight * kl_loss
+                elif model.ae_type == "sparse":
+                    sparsity_loss = torch.mean(torch.abs(z))
+                    loss = loss + model.sparsity_weight * sparsity_loss
+                elif model.ae_type == "kl_sparse":
+                    rho = model.target_sparsity
+                    rho_hat = torch.mean(z, dim=(0, 1))
+                    rho_hat = torch.clamp(rho_hat, 1e-6, 1 - 1e-6)
+                    kl_div = rho * torch.log(rho / rho_hat) + (
+                        1 - rho
+                    ) * torch.log((1 - rho) / (1 - rho_hat))
+                    loss = loss + model.sparsity_weight * kl_div.sum()
                 accumulated_loss += loss
                 seq_count += 1
 
@@ -205,8 +218,8 @@ def validate(model, val_loader, ae_batch_size, window_size, device):
             seq_count = 0
             for ae_batch, mask in ae_val_loader:
                 result = model.transformer(ae_batch, mask)
-                if model.ae_type == "vae":
-                    outputs, _, _ = result
+                if model.ae_type in ("vae", "sparse", "kl_sparse"):
+                    outputs = result[0]
                 else:
                     outputs = result
                 loss = criterion(outputs, ae_batch)
@@ -250,8 +263,8 @@ def test(model, test_loader, ae_batch_size, window_size, device, threshold):
             )
             for ae_batch, mask in ae_test_loader:
                 result = model.transformer(ae_batch, mask)
-                if model.ae_type == "vae":
-                    outputs, _, _ = result
+                if model.ae_type in ("vae", "sparse", "kl_sparse"):
+                    outputs = result[0]
                 else:
                     outputs = result
                 batch_errors = calculate_errors(outputs, ae_batch, mask)
