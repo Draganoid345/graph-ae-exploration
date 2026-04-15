@@ -40,3 +40,5 @@ positional_encoding:
   value: None
 fraction:
   value: null
+noise_factor:
+  value: 0.2

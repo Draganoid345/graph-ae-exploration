@@ -63,6 +63,7 @@ def main(run):
         kl_weight=config.kl_weight,
         sparsity_weight=config.sparsity_weight,
         target_sparsity=config.target_sparsity,
+        noise_factor=config.noise_factor,
     ).to(device)
 
     optimizer = torch.optim.AdamW(

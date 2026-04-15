@@ -132,6 +132,40 @@ class FCAutoencoder(nn.Module):
         return output
 
 
+class DenoisingAutoencoder(nn.Module):
+    def __init__(self, input_dim, embed_dim, dropout, noise_factor=0.2):
+        super().__init__()
+        self.noise_factor = noise_factor
+        self.fc_encoder = nn.Sequential(
+            nn.Linear(input_dim, embed_dim),
+            nn.ReLU(),
+            nn.Linear(embed_dim, embed_dim),
+            nn.ReLU(),
+        )
+        self.fc_decoder = nn.Sequential(
+            nn.Linear(embed_dim, embed_dim),
+            nn.ReLU(),
+            nn.Linear(embed_dim, input_dim),
+        )
+        self.dropout = nn.Dropout(dropout)
+        self._initialize_weights()
+
+    def _initialize_weights(self):
+        for module in self.modules():
+            if isinstance(module, nn.Linear):
+                nn.init.xavier_uniform_(module.weight)
+                nn.init.zeros_(module.bias)
+
+    def forward(self, src, padding_mask=None):
+        if self.training:
+            mask = torch.bernoulli(torch.full_like(src, 1 - self.noise_factor))
+            src = src * mask
+        z = self.fc_encoder(src)
+        z = self.dropout(z)
+        output = self.fc_decoder(z)
+        return output
+
+
 class SparseAutoencoder(nn.Module):
     def __init__(self, input_dim, embed_dim, dropout):
         super().__init__()
@@ -348,9 +382,11 @@ class GraphIDS(nn.Module):
         kl_weight=1.0,
         sparsity_weight=1e-3,
         target_sparsity=0.05,
+        noise_factor=0.2,
     ):
         super().__init__()
         self.ae_type = ae_type
+        self.noise_factor = noise_factor
         self.kl_weight = kl_weight
         self.sparsity_weight = sparsity_weight
         self.target_sparsity = target_sparsity
@@ -374,6 +410,10 @@ class GraphIDS(nn.Module):
             self.transformer = SparseAutoencoder(edim_out, embed_dim, ae_dropout)
         elif ae_type == "kl_sparse":
             self.transformer = KLSparseAutoencoder(edim_out, embed_dim, ae_dropout)
+        elif ae_type == "denoising":
+            self.transformer = DenoisingAutoencoder(
+                edim_out, embed_dim, ae_dropout, noise_factor
+            )
         else:
             raise ValueError(f"Unsupported AE type: {ae_type}")
 
