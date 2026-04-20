@@ -176,7 +176,7 @@ def find_threshold(errors, labels=None, method="unsupervised", multiplier=10.0):
     return best_threshold
 
 
-def calculate_errors(outputs, batch, mask):
+def calculate_errors(outputs, batch, mask, mu=None, logvar=None, kl_weight=0.0):
     squared_errors = ((outputs - batch) ** 2) * mask
     valid_mask = mask.sum(dim=-1) > 0
     valid_counts = torch.sum(mask, dim=-1)
@@ -185,6 +185,11 @@ def calculate_errors(outputs, batch, mask):
         mean_errors[valid_mask] = torch.sum(squared_errors, dim=-1)[
             valid_mask
         ] / torch.clamp(valid_counts[valid_mask], min=1)
+    if mu is not None and logvar is not None and kl_weight > 0:
+        # Per-sample KL divergence: sum over latent dims, mean over sequence
+        kl_per_sample = -0.5 * (1 + logvar - mu.pow(2) - logvar.exp())
+        kl_per_sample = kl_per_sample.sum(dim=-1).mean(dim=-1)
+        mean_errors = mean_errors + kl_weight * kl_per_sample
     mean_errors = torch.nan_to_num(mean_errors, nan=0.0, posinf=1e6, neginf=-1e6)
     return mean_errors[valid_mask]
 
@@ -218,7 +223,10 @@ def validate(model, val_loader, ae_batch_size, window_size, device):
             seq_count = 0
             for ae_batch, mask in ae_val_loader:
                 result = model.transformer(ae_batch, mask)
-                if model.ae_type in ("vae", "sparse", "kl_sparse"):
+                mu, logvar = None, None
+                if model.ae_type == "vae":
+                    outputs, mu, logvar = result
+                elif model.ae_type in ("sparse", "kl_sparse"):
                     outputs = result[0]
                 else:
                     outputs = result
@@ -226,7 +234,10 @@ def validate(model, val_loader, ae_batch_size, window_size, device):
                 loss = torch.sum(loss * mask) / torch.sum(mask)
                 accumulated_loss += loss
                 seq_count += 1
-                batch_errors = calculate_errors(outputs, ae_batch, mask)
+                batch_errors = calculate_errors(
+                    outputs, ae_batch, mask,
+                    mu=mu, logvar=logvar, kl_weight=model.kl_weight,
+                )
                 errors.append(batch_errors.cpu())
             if seq_count > 0:
                 total_val_loss += (accumulated_loss / seq_count).item()
@@ -263,11 +274,17 @@ def test(model, test_loader, ae_batch_size, window_size, device, threshold):
             )
             for ae_batch, mask in ae_test_loader:
                 result = model.transformer(ae_batch, mask)
-                if model.ae_type in ("vae", "sparse", "kl_sparse"):
+                mu, logvar = None, None
+                if model.ae_type == "vae":
+                    outputs, mu, logvar = result
+                elif model.ae_type in ("sparse", "kl_sparse"):
                     outputs = result[0]
                 else:
                     outputs = result
-                batch_errors = calculate_errors(outputs, ae_batch, mask)
+                batch_errors = calculate_errors(
+                    outputs, ae_batch, mask,
+                    mu=mu, logvar=logvar, kl_weight=model.kl_weight,
+                )
                 errors.append(batch_errors.cpu())
     labels = torch.cat(labels)
     errors = torch.cat(errors)
