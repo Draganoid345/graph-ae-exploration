@@ -41,7 +41,7 @@ positional_encoding:
 fraction:
   value: 0.2
 ae_type:
-  value: denoising
+  value: "kl_sparse"
 kl_weight:
   value: 1.0
 sparsity_weight:

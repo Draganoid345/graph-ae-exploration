@@ -72,9 +72,7 @@ def train_encoder(
                 loss = criterion(outputs, ae_batch)
                 loss = torch.sum(loss * mask) / torch.sum(mask)
                 if model.ae_type == "vae":
-                    kl_loss = -0.5 * torch.mean(
-                        1 + logvar - mu.pow(2) - logvar.exp()
-                    )
+                    kl_loss = -0.5 * torch.mean(1 + logvar - mu.pow(2) - logvar.exp())
                     loss = loss + model.kl_weight * kl_loss
                 elif model.ae_type == "sparse":
                     sparsity_loss = torch.mean(torch.abs(z))
@@ -83,9 +81,9 @@ def train_encoder(
                     rho = model.target_sparsity
                     rho_hat = torch.mean(z, dim=(0, 1))
                     rho_hat = torch.clamp(rho_hat, 1e-6, 1 - 1e-6)
-                    kl_div = rho * torch.log(rho / rho_hat) + (
-                        1 - rho
-                    ) * torch.log((1 - rho) / (1 - rho_hat))
+                    kl_div = rho * torch.log(rho / rho_hat) + (1 - rho) * torch.log(
+                        (1 - rho) / (1 - rho_hat)
+                    )
                     loss = loss + model.sparsity_weight * kl_div.sum()
                 accumulated_loss += loss
                 seq_count += 1
@@ -186,10 +184,9 @@ def calculate_errors(outputs, batch, mask, mu=None, logvar=None, kl_weight=0.0):
             valid_mask
         ] / torch.clamp(valid_counts[valid_mask], min=1)
     if mu is not None and logvar is not None and kl_weight > 0:
-        # Per-sample KL divergence: sum over latent dims, mean over sequence
-        kl_per_sample = -0.5 * (1 + logvar - mu.pow(2) - logvar.exp())
-        kl_per_sample = kl_per_sample.sum(dim=-1).mean(dim=-1)
-        mean_errors = mean_errors + kl_weight * kl_per_sample
+        kl_per_position = -0.5 * (1 + logvar - mu.pow(2) - logvar.exp())
+        kl_per_position = kl_per_position.mean(dim=-1)
+        mean_errors = mean_errors + kl_weight * kl_per_position
     mean_errors = torch.nan_to_num(mean_errors, nan=0.0, posinf=1e6, neginf=-1e6)
     return mean_errors[valid_mask]
 
@@ -235,8 +232,12 @@ def validate(model, val_loader, ae_batch_size, window_size, device):
                 accumulated_loss += loss
                 seq_count += 1
                 batch_errors = calculate_errors(
-                    outputs, ae_batch, mask,
-                    mu=mu, logvar=logvar, kl_weight=model.kl_weight,
+                    outputs,
+                    ae_batch,
+                    mask,
+                    mu=mu,
+                    logvar=logvar,
+                    kl_weight=model.kl_weight,
                 )
                 errors.append(batch_errors.cpu())
             if seq_count > 0:
@@ -282,8 +283,12 @@ def test(model, test_loader, ae_batch_size, window_size, device, threshold):
                 else:
                     outputs = result
                 batch_errors = calculate_errors(
-                    outputs, ae_batch, mask,
-                    mu=mu, logvar=logvar, kl_weight=model.kl_weight,
+                    outputs,
+                    ae_batch,
+                    mask,
+                    mu=mu,
+                    logvar=logvar,
+                    kl_weight=model.kl_weight,
                 )
                 errors.append(batch_errors.cpu())
     labels = torch.cat(labels)
