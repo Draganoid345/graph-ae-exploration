@@ -8,6 +8,19 @@ from tqdm import tqdm
 
 from utils.dataloaders import SequentialDataset, collate_fn
 
+VAE_TYPES = {"vae", "context_vae"}
+LATENT_TYPES = {"sparse", "kl_sparse", "context_kl_sparse"}
+KL_SPARSE_TYPES = {"kl_sparse", "context_kl_sparse"}
+
+
+def masked_latent_mean(z, mask):
+    if mask.dtype != torch.bool:
+        mask = mask.bool()
+    valid_positions = torch.any(mask, dim=-1, keepdim=True).to(dtype=z.dtype)
+    latent_sum = torch.sum(z * valid_positions, dim=(0, 1))
+    valid_count = torch.clamp(valid_positions.sum(dim=(0, 1)), min=1.0)
+    return latent_sum / valid_count
+
 
 def train_encoder(
     model,
@@ -31,6 +44,10 @@ def train_encoder(
     total_train_loss = 0
     for epoch in (pbar := tqdm(range(start_epoch + 1, num_epochs + 1), desc="Epochs")):
         total_train_loss = 0
+        epoch_kl_total = 0.0
+        epoch_kl_count = 0
+        epoch_z_abs_total = 0.0
+        epoch_z_abs_count = 0
         model.train()
         for batch in train_loader:
             batch.batch_edge_couples = batch.edge_label_index.t()
@@ -56,9 +73,9 @@ def train_encoder(
             seq_count = 0
             for ae_batch, mask in ae_train_loader:
                 result = model.transformer(ae_batch, mask)
-                if model.ae_type == "vae":
+                if model.ae_type in VAE_TYPES:
                     outputs, mu, logvar = result
-                elif model.ae_type in ("sparse", "kl_sparse"):
+                elif model.ae_type in LATENT_TYPES:
                     outputs, z = result
                 else:
                     outputs = result
@@ -71,22 +88,28 @@ def train_encoder(
                 # during training.
                 loss = criterion(outputs, ae_batch)
                 loss = torch.sum(loss * mask) / torch.sum(mask)
-                if model.ae_type == "vae":
-                    kl_loss = -0.5 * torch.mean(
-                        1 + logvar - mu.pow(2) - logvar.exp()
-                    )
+                if model.ae_type in VAE_TYPES:
+                    kl_loss = -0.5 * torch.mean(1 + logvar - mu.pow(2) - logvar.exp())
                     loss = loss + model.kl_weight * kl_loss
+                    epoch_kl_total += kl_loss.item()
+                    epoch_kl_count += 1
                 elif model.ae_type == "sparse":
                     sparsity_loss = torch.mean(torch.abs(z))
                     loss = loss + model.sparsity_weight * sparsity_loss
-                elif model.ae_type == "kl_sparse":
+                    epoch_z_abs_total += z.abs().mean().item()
+                    epoch_z_abs_count += 1
+                elif model.ae_type in KL_SPARSE_TYPES:
                     rho = model.target_sparsity
-                    rho_hat = torch.mean(z, dim=(0, 1))
+                    rho_hat = masked_latent_mean(z, mask)
                     rho_hat = torch.clamp(rho_hat, 1e-6, 1 - 1e-6)
-                    kl_div = rho * torch.log(rho / rho_hat) + (
-                        1 - rho
-                    ) * torch.log((1 - rho) / (1 - rho_hat))
+                    kl_div = rho * torch.log(rho / rho_hat) + (1 - rho) * torch.log(
+                        (1 - rho) / (1 - rho_hat)
+                    )
                     loss = loss + model.sparsity_weight * kl_div.sum()
+                    epoch_kl_total += kl_div.sum().item()
+                    epoch_kl_count += 1
+                    epoch_z_abs_total += z.abs().mean().item()
+                    epoch_z_abs_count += 1
                 accumulated_loss += loss
                 seq_count += 1
 
@@ -99,6 +122,10 @@ def train_encoder(
                 optimizer.step()
                 optimizer.zero_grad()
         total_train_loss /= len(train_loader)
+        avg_kl = epoch_kl_total / epoch_kl_count if epoch_kl_count > 0 else None
+        avg_z_abs = (
+            epoch_z_abs_total / epoch_z_abs_count if epoch_z_abs_count > 0 else None
+        )
         val_loss, val_errors, val_labels = validate(
             model, val_loader, ae_batch_size, window_size, device
         )
@@ -128,24 +155,20 @@ def train_encoder(
             if cnt_wait >= patience:
                 print("Early stopping!")
                 break
-        pbar.set_postfix(
-            {
-                "train_loss": total_train_loss,
-                "val_loss": val_loss,
-                "val_pr_auc": val_pr_auc,
-                "test_f1": test_f1,
-                "test_pr_auc": test_pr_auc,
-            }
-        )
-        run.log(
-            {
-                "train_loss": total_train_loss,
-                "val_loss": val_loss,
-                "val_pr_auc": val_pr_auc,
-                "test_f1": test_f1,
-                "test_pr_auc": test_pr_auc,
-            }
-        )
+        epoch_metrics = {
+            "train_loss": total_train_loss,
+            "val_loss": val_loss,
+            "val_pr_auc": val_pr_auc,
+            "test_f1": test_f1,
+            "test_pr_auc": test_pr_auc,
+        }
+        if avg_kl is not None:
+            epoch_metrics["train_avg_kl"] = avg_kl
+        if avg_z_abs is not None:
+            epoch_metrics["train_z_abs_mean"] = avg_z_abs
+
+        pbar.set_postfix(epoch_metrics)
+        run.log(epoch_metrics)
     chk = torch.load(checkpoint, weights_only=True)
     model.load_state_dict(chk["model_state_dict"])
     return model, chk["threshold"]
@@ -218,7 +241,7 @@ def validate(model, val_loader, ae_batch_size, window_size, device):
             seq_count = 0
             for ae_batch, mask in ae_val_loader:
                 result = model.transformer(ae_batch, mask)
-                if model.ae_type in ("vae", "sparse", "kl_sparse"):
+                if model.ae_type in VAE_TYPES | LATENT_TYPES:
                     outputs = result[0]
                 else:
                     outputs = result
@@ -263,7 +286,7 @@ def test(model, test_loader, ae_batch_size, window_size, device, threshold):
             )
             for ae_batch, mask in ae_test_loader:
                 result = model.transformer(ae_batch, mask)
-                if model.ae_type in ("vae", "sparse", "kl_sparse"):
+                if model.ae_type in VAE_TYPES | LATENT_TYPES:
                     outputs = result[0]
                 else:
                     outputs = result

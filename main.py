@@ -247,9 +247,11 @@ if __name__ == "__main__":
             "dropout": args.dropout,
             "positional_encoding": args.positional_encoding,
             "fraction": args.fraction,
+            "ae_type": args.ae_type,
             "kl_weight": args.kl_weight,
             "sparsity_weight": args.sparsity_weight,
             "target_sparsity": args.target_sparsity,
+            "noise_factor": args.noise_factor,
         }
     if not args.wandb:
         os.environ["WANDB_MODE"] = "offline"

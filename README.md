@@ -7,8 +7,11 @@ This repository provides the official code for our paper, accepted at NeurIPS 20
 ## Overview
 
 GraphIDS is a self-supervised intrusion detection system that learns graph representations of normal network traffic patterns. The model combines:
+
 - **E-GraphSAGE**: An inductive GNN that embeds each flow with its local topological context
 - **Transformer Autoencoder with Attention Masking**: Reconstructs flow embeddings while learning global co-occurrence patterns
+
+The repository also includes alternative autoencoder backbones, including a permutation-invariant `context_vae` that conditions each flow reconstruction on a mean-pooled summary of the full window.
 
 Flows with high reconstruction errors are flagged as potential intrusions. By jointly training both components end-to-end, the model achieves state-of-the-art performance on NetFlow benchmarks (up to 99.98% PR-AUC and 99.61% macro F1-score).
 
@@ -16,8 +19,7 @@ Flows with high reconstruction errors are flagged as potential intrusions. By jo
   <img src="figures/full_pipeline.png" alt="Graph representation learning process">
 </p>
 
-*Note: This implementation uses PyTorch Geometric (PyG) for improved maintainability and broader compatibility. For exact reproduction of the paper results and pretrained models, see the [DGL branch](https://github.com/lorenzo9uerra/GraphIDS/tree/dgl).*
-
+_Note: This implementation uses PyTorch Geometric (PyG) for improved maintainability and broader compatibility. For exact reproduction of the paper results and pretrained models, see the [DGL branch](https://github.com/lorenzo9uerra/GraphIDS/tree/dgl)._
 
 ## Requirements
 
@@ -46,6 +48,7 @@ unzip -d <dataset_name> -j <filename>.zip
 ```
 
 For example, for the NF-UNSW-NB15-v3 dataset:
+
 ```bash
 unzip -d NF-UNSW-NB15-v3 -j f7546561558c07c5_NFV3DATA-A11964_A11964.zip
 ```
@@ -76,7 +79,9 @@ To train GraphIDS, run this command:
 ```bash
 uv run main.py --data_dir <data_dir> --config configs/<dataset_name>.yaml
 ```
+
 `<data_dir>` should point to the directory containing all the datasets. The code expects the directory structure found in the zip files (i.e., each CSV file should be located at `<data_dir>/<dataset_name>/<dataset_name>.csv`). For example, for the following directory structure:
+
 ```
 data/
 └── NF-UNSW-NB15-v3
@@ -90,15 +95,20 @@ data/
 configs/
 └── NF-UNSW-NB15-v3.yaml
 ```
+
 You should run:
+
 ```bash
 uv run main.py --data_dir data/ --config configs/NF-UNSW-NB15-v3.yaml
 ```
 
 To specify different training parameters, you can either modify the configuration file in the `configs/` directory, or provide all parameters using command-line arguments. The full list of possible arguments can be accessed by running the command:
+
 ```bash
 uv run main.py --help
 ```
+
+To train the context-conditioned variants, set `ae_type: context_vae` or `ae_type: context_kl_sparse` in the config file, or pass `--ae_type context_vae` / `--ae_type context_kl_sparse` on the command line.
 
 ## Evaluation
 
@@ -137,27 +147,27 @@ Our model achieves the following performance on the following datasets:
 
 ### [NF-UNSW-NB15-v3](https://rdm.uq.edu.au/files/abd2f5d8-e268-4ff0-84fb-f2f7b3ca3e8f)
 
-| Model name         |  Macro F1-score  |  Macro PR-AUC  |
-| ------------------ | ---------------- | -------------- |
-| GraphIDS           |      99.61%      |      99.98%    |
+| Model name | Macro F1-score | Macro PR-AUC |
+| ---------- | -------------- | ------------ |
+| GraphIDS   | 99.61%         | 99.98%       |
 
 ### [NF-CSE-CIC-IDS2018-v3](https://rdm.uq.edu.au/files/4ac221b1-6bd6-42b1-bdf7-03f4fc7efb22)
 
-| Model name         |  Macro F1-score  |  Macro PR-AUC  |
-| ------------------ | ---------------- | -------------- |
-| GraphIDS           |      94.47%      |      88.19%    |
+| Model name | Macro F1-score | Macro PR-AUC |
+| ---------- | -------------- | ------------ |
+| GraphIDS   | 94.47%         | 88.19%       |
 
 ### [NF-UNSW-NB15-v2](https://rdm.uq.edu.au/files/8c6e2a00-ef9c-11ed-827d-e762de186848)
 
-| Model name         |  Macro F1-score  |  Macro PR-AUC  |
-| ------------------ | ---------------- | -------------- |
-| GraphIDS           |      92.64%      |      81.16%    |
+| Model name | Macro F1-score | Macro PR-AUC |
+| ---------- | -------------- | ------------ |
+| GraphIDS   | 92.64%         | 81.16%       |
 
 ### [NF-CSE-CIC-IDS2018-v2](https://rdm.uq.edu.au/files/ce5161d0-ef9c-11ed-827d-e762de186848)
 
-| Model name         |  Macro F1-score  |  Macro PR-AUC  |
-| ------------------ | ---------------- | -------------- |
-| GraphIDS           |      94.31%      |      92.01%    |
+| Model name | Macro F1-score | Macro PR-AUC |
+| ---------- | -------------- | ------------ |
+| GraphIDS   | 94.31%         | 92.01%       |
 
 The results are averaged over multiple seeds.
 

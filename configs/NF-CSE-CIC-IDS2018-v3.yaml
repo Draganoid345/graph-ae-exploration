@@ -41,7 +41,7 @@ positional_encoding:
 fraction:
   value: 0.2
 ae_type:
-  value: "vae"
+  value: "context_vae"
 kl_weight:
   value: 1.0
 sparsity_weight:

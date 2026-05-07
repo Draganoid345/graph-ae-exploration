@@ -226,6 +226,76 @@ class KLSparseAutoencoder(nn.Module):
         return output, z
 
 
+def _valid_position_mask(src, padding_mask=None):
+    if padding_mask is None:
+        return torch.ones(
+            src.size(0),
+            src.size(1),
+            1,
+            device=src.device,
+            dtype=src.dtype,
+        )
+
+    if padding_mask.dtype != torch.bool:
+        padding_mask = padding_mask.bool()
+
+    if padding_mask.dim() == 3:
+        padding_mask = torch.any(padding_mask, dim=-1)
+
+    return padding_mask.unsqueeze(-1).to(dtype=src.dtype)
+
+
+def _mean_pool_valid_positions(features, padding_mask=None):
+    valid_mask = _valid_position_mask(features, padding_mask)
+    pooled_features = torch.sum(features * valid_mask, dim=1, keepdim=True)
+    pooled_features = pooled_features / torch.clamp(
+        valid_mask.sum(dim=1, keepdim=True), min=1.0
+    )
+    return pooled_features.expand(-1, features.size(1), -1)
+
+
+class ContextKLSparseAutoencoder(nn.Module):
+    def __init__(self, input_dim, embed_dim, dropout):
+        super().__init__()
+        self.flow_encoder = nn.Sequential(
+            nn.Linear(input_dim, embed_dim),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(embed_dim, embed_dim),
+            nn.ReLU(),
+        )
+        self.context_encoder = nn.Sequential(
+            nn.Linear(embed_dim, embed_dim),
+            nn.ReLU(),
+            nn.Linear(embed_dim, embed_dim),
+        )
+        self.latent_head = nn.Sequential(
+            nn.Linear(embed_dim * 2, embed_dim),
+            nn.Sigmoid(),
+        )
+        self.decoder = nn.Sequential(
+            nn.Linear(embed_dim * 2, embed_dim),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(embed_dim, input_dim),
+        )
+        self._initialize_weights()
+
+    def _initialize_weights(self):
+        for module in self.modules():
+            if isinstance(module, nn.Linear):
+                nn.init.xavier_uniform_(module.weight)
+                nn.init.zeros_(module.bias)
+
+    def forward(self, src, padding_mask=None):
+        flow_features = self.flow_encoder(src)
+        context_features = self.context_encoder(flow_features)
+        pooled_context = _mean_pool_valid_positions(context_features, padding_mask)
+        z = self.latent_head(torch.cat([flow_features, pooled_context], dim=-1))
+        output = self.decoder(torch.cat([z, pooled_context], dim=-1))
+        return output, z
+
+
 class VAEAutoencoder(nn.Module):
     def __init__(self, input_dim, embed_dim, dropout):
         super().__init__()
@@ -265,6 +335,57 @@ class VAEAutoencoder(nn.Module):
         logvar = self.fc_logvar(h)
         z = self.reparameterize(mu, logvar)
         output = self.decoder(z)
+        return output, mu, logvar
+
+
+class ContextVAEAutoencoder(nn.Module):
+    def __init__(self, input_dim, embed_dim, dropout):
+        super().__init__()
+        self.flow_encoder = nn.Sequential(
+            nn.Linear(input_dim, embed_dim),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(embed_dim, embed_dim),
+            nn.ReLU(),
+        )
+        self.context_encoder = nn.Sequential(
+            nn.Linear(embed_dim, embed_dim),
+            nn.ReLU(),
+            nn.Linear(embed_dim, embed_dim),
+        )
+        self.fc_mu = nn.Linear(embed_dim * 2, embed_dim)
+        self.fc_logvar = nn.Linear(embed_dim * 2, embed_dim)
+        self.decoder = nn.Sequential(
+            nn.Linear(embed_dim * 2, embed_dim),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(embed_dim, input_dim),
+        )
+        self._initialize_weights()
+
+    def _initialize_weights(self):
+        for module in self.modules():
+            if isinstance(module, nn.Linear):
+                nn.init.xavier_uniform_(module.weight)
+                nn.init.zeros_(module.bias)
+
+    def reparameterize(self, mu, logvar):
+        if self.training:
+            std = torch.exp(0.5 * logvar)
+            eps = torch.randn_like(std)
+            return mu + std * eps
+        return mu
+
+    def forward(self, src, padding_mask=None):
+        flow_features = self.flow_encoder(src)
+        context_features = self.context_encoder(flow_features)
+        pooled_context = _mean_pool_valid_positions(context_features, padding_mask)
+
+        latent_input = torch.cat([flow_features, pooled_context], dim=-1)
+        mu = self.fc_mu(latent_input)
+        logvar = self.fc_logvar(latent_input)
+        z = self.reparameterize(mu, logvar)
+        output = self.decoder(torch.cat([z, pooled_context], dim=-1))
         return output, mu, logvar
 
 
@@ -406,10 +527,16 @@ class GraphIDS(nn.Module):
             self.transformer = FCAutoencoder(edim_out, embed_dim, ae_dropout)
         elif ae_type == "vae":
             self.transformer = VAEAutoencoder(edim_out, embed_dim, ae_dropout)
+        elif ae_type == "context_vae":
+            self.transformer = ContextVAEAutoencoder(edim_out, embed_dim, ae_dropout)
         elif ae_type == "sparse":
             self.transformer = SparseAutoencoder(edim_out, embed_dim, ae_dropout)
         elif ae_type == "kl_sparse":
             self.transformer = KLSparseAutoencoder(edim_out, embed_dim, ae_dropout)
+        elif ae_type == "context_kl_sparse":
+            self.transformer = ContextKLSparseAutoencoder(
+                edim_out, embed_dim, ae_dropout
+            )
         elif ae_type == "denoising":
             self.transformer = DenoisingAutoencoder(
                 edim_out, embed_dim, ae_dropout, noise_factor

@@ -204,3 +204,25 @@ class Parser(argparse.ArgumentParser):
             default=0.05,
             help="Target sparsity (rho) for KL Sparse Autoencoder",
         )
+        self.add_argument(
+            "--ae_type",
+            type=str,
+            default="transformer",
+            choices=[
+                "transformer",
+                "fc",
+                "vae",
+                "context_vae",
+                "sparse",
+                "kl_sparse",
+                "context_kl_sparse",
+                "denoising",
+            ],
+            help="Autoencoder backbone used on top of the flow embeddings",
+        )
+        self.add_argument(
+            "--noise_factor",
+            type=float,
+            default=0.2,
+            help="Masking noise factor for the denoising autoencoder",
+        )
