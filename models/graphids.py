@@ -353,8 +353,8 @@ class ContextVAEAutoencoder(nn.Module):
             nn.ReLU(),
             nn.Linear(embed_dim, embed_dim),
         )
-        self.fc_mu = nn.Linear(embed_dim * 2, embed_dim)
-        self.fc_logvar = nn.Linear(embed_dim * 2, embed_dim)
+        self.fc_mu = nn.Linear(embed_dim, embed_dim)
+        self.fc_logvar = nn.Linear(embed_dim, embed_dim)
         self.decoder = nn.Sequential(
             nn.Linear(embed_dim * 2, embed_dim),
             nn.ReLU(),
@@ -381,9 +381,8 @@ class ContextVAEAutoencoder(nn.Module):
         context_features = self.context_encoder(flow_features)
         pooled_context = _mean_pool_valid_positions(context_features, padding_mask)
 
-        latent_input = torch.cat([flow_features, pooled_context], dim=-1)
-        mu = self.fc_mu(latent_input)
-        logvar = self.fc_logvar(latent_input)
+        mu = self.fc_mu(flow_features)
+        logvar = self.fc_logvar(flow_features)
         z = self.reparameterize(mu, logvar)
         output = self.decoder(torch.cat([z, pooled_context], dim=-1))
         return output, mu, logvar

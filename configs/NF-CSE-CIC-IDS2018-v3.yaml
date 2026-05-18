@@ -23,7 +23,7 @@ num_layers:
 mask_ratio:
   value: 0.15
 patience:
-  value: 20
+  value: 50
 ae_batch_size:
   value: 64
 window_size:
@@ -41,9 +41,9 @@ positional_encoding:
 fraction:
   value: 0.2
 ae_type:
-  value: "context_vae"
+  value: "kl_sparse"
 kl_weight:
-  value: 1.0
+  value: 1
 sparsity_weight:
   value: 0.001
 target_sparsity:

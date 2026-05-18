@@ -39,4 +39,14 @@ dropout:
 positional_encoding:
   value: None
 fraction:
+  value: null
+ae_type:
+  value: "context_vae"
+kl_weight:
+  value: 0.1
+sparsity_weight:
+  value: 0.001
+target_sparsity:
+  value: 0.05
+noise_factor:
   value: 0.2

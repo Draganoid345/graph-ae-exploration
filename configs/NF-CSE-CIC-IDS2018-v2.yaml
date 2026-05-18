@@ -41,9 +41,9 @@ positional_encoding:
 fraction:
   value: 0.2
 ae_type:
-  value: "vae"
+  value: "transformer"
 kl_weight:
-  value: 1
+  value: 0.1
 sparsity_weight:
   value: 0.001
 target_sparsity:

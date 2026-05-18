@@ -11,7 +11,7 @@ GraphIDS is a self-supervised intrusion detection system that learns graph repre
 - **E-GraphSAGE**: An inductive GNN that embeds each flow with its local topological context
 - **Transformer Autoencoder with Attention Masking**: Reconstructs flow embeddings while learning global co-occurrence patterns
 
-The repository also includes alternative autoencoder backbones, including a permutation-invariant `context_vae` that conditions each flow reconstruction on a mean-pooled summary of the full window.
+The repository also includes alternative autoencoder backbones, including a permutation-invariant `context_vae` whose encoder latent is derived from per-flow features only while the decoder conditions reconstruction on a mean-pooled summary of the full window.
 
 Flows with high reconstruction errors are flagged as potential intrusions. By jointly training both components end-to-end, the model achieves state-of-the-art performance on NetFlow benchmarks (up to 99.98% PR-AUC and 99.61% macro F1-score).
 
@@ -117,6 +117,14 @@ By running the command above, the model would also be evaluated after training. 
 ```bash
 uv run main.py --data_dir <data_dir> --config configs/<dataset_name>.yaml --checkpoint checkpoints/GraphIDS_<dataset_name>_<seed>.ckpt --test
 ```
+
+To inspect how many serialized model parameters are stored in a checkpoint, run:
+
+```bash
+uv run utils/count_params.py checkpoints/GraphIDS_<dataset_name>_<seed>.ckpt --by-module
+```
+
+This reads the checkpoint directly and reports the total serialized tensor count plus an optional top-level module breakdown.
 
 ## Development
 

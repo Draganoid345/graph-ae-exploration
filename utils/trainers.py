@@ -79,13 +79,6 @@ def train_encoder(
                     outputs, z = result
                 else:
                     outputs = result
-                # NOTE ON IMPLEMENTATION:
-                # We purposefully do not detach the target embedding here.
-                # Empirically, we observed that allowing gradients to flow through
-                # the target improves convergence speed and representation quality
-                # compared to a standard stop-gradient approach, likely by
-                # enforcing tighter coupling between the encoder and transformer
-                # during training.
                 loss = criterion(outputs, ae_batch)
                 loss = torch.sum(loss * mask) / torch.sum(mask)
                 if model.ae_type in VAE_TYPES:
