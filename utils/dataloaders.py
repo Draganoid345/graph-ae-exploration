@@ -75,6 +75,9 @@ class NetFlowDataset:
             self.processed_dir = os.path.join(graph_dir, name)
 
         self.raw_dir = os.path.join(data_dir, name)
+        self.test_attack_path = os.path.join(self.processed_dir, "test_attack.pt")
+        self.test_attack_graph = None
+        self.test_attack_type_names = None
 
         # Handle force reload
         if force_reload and os.path.exists(self.processed_dir):
@@ -135,6 +138,165 @@ class NetFlowDataset:
                 return True
 
         return False
+
+    def _read_cached_seed(self):
+        seed_file = os.path.join(self.processed_dir, ".seed")
+        if not os.path.exists(seed_file):
+            return None
+
+        with open(seed_file) as f:
+            return int(f.read().strip())
+
+    def _get_attack_type_names(self, df_split):
+        benign_types = sorted(pd.unique(df_split.loc[df_split["Label"] == 0, "Attack"]))
+        malicious_types = sorted(
+            pd.unique(df_split.loc[df_split["Label"] != 0, "Attack"])
+        )
+        return benign_types + [
+            attack_type
+            for attack_type in malicious_types
+            if attack_type not in benign_types
+        ]
+
+    def _save_test_attack_graph(self, df_test, edge_features, node_map, num_nodes):
+        attack_type_names = self._get_attack_type_names(df_test)
+        attack_type_to_id = {
+            attack_type: index for index, attack_type in enumerate(attack_type_names)
+        }
+        src_nodes = np.array([node_map[ip] for ip in df_test["IPV4_SRC_ADDR"]])
+        dst_nodes = np.array([node_map[ip] for ip in df_test["IPV4_DST_ADDR"]])
+        edge_index = torch.tensor(np.array([src_nodes, dst_nodes]), dtype=torch.long)
+        edge_attr = torch.tensor(df_test[edge_features].values, dtype=torch.float)
+        edge_labels = torch.tensor(df_test["Label"].values, dtype=torch.long)
+        edge_attack_ids = torch.tensor(
+            [attack_type_to_id[attack_type] for attack_type in df_test["Attack"]],
+            dtype=torch.long,
+        )
+        x = torch.ones(num_nodes, edge_attr.shape[1], dtype=torch.float)
+        test_attack_graph = Data(
+            x=x,
+            edge_index=edge_index,
+            edge_attr=edge_attr,
+            edge_labels=edge_labels,
+            edge_attack_ids=edge_attack_ids,
+            num_nodes=num_nodes,
+        )
+        torch.save(
+            {
+                "graph": [test_attack_graph],
+                "attack_type_names": attack_type_names,
+            },
+            self.test_attack_path,
+        )
+
+    def _ensure_test_attack_data(self):
+        if os.path.exists(self.test_attack_path):
+            return
+
+        print(f"Creating attack-aware test data at {self.test_attack_path}")
+        os.makedirs(self.processed_dir, exist_ok=True)
+        cached_seed = self._read_cached_seed()
+        split_seed = self.seed if cached_seed is None else cached_seed
+
+        df = pd.read_csv(os.path.join(self.raw_dir, f"{self.name}.csv"))
+
+        if self.fraction is not None:
+            df = df.groupby(by="Attack").sample(
+                frac=self.fraction, random_state=split_seed
+            )
+
+        x = df.drop(columns=["Attack", "Label"])
+        y = df[["Attack", "Label"]]
+
+        x = x.replace([np.inf, -np.inf], np.nan)
+        x = x.fillna(0)
+
+        if "v3" in self.name:
+            edge_features = [
+                col
+                for col in x.columns
+                if col
+                not in [
+                    "IPV4_SRC_ADDR",
+                    "IPV4_DST_ADDR",
+                    "FLOW_END_MILLISECONDS",
+                    "FLOW_START_MILLISECONDS",
+                ]
+            ]
+        else:
+            edge_features = [
+                col
+                for col in x.columns
+                if col not in ["IPV4_SRC_ADDR", "IPV4_DST_ADDR"]
+            ]
+
+        df = pd.concat([x, y], axis=1)
+
+        df_train, df_val_test = train_test_split(
+            df, test_size=0.2, random_state=split_seed, stratify=y["Attack"]
+        )
+
+        if self.data_type == "benign":
+            df_train = df_train[df_train["Label"] == 0]
+
+        scaler_path = os.path.join("scalers", f"scaler_{self.name}.pkl")
+        if os.path.exists(scaler_path):
+            try:
+                with open(scaler_path, "rb") as f:
+                    scaler = pickle.load(f)
+            except Exception as e:
+                print(f"Failed to load scaler: {e}. Creating new one.")
+                scaler = MinMaxScaler()
+                scaler.fit(df_train[edge_features])
+        else:
+            scaler = MinMaxScaler()
+            scaler.fit(df_train[edge_features])
+            os.makedirs(os.path.dirname(scaler_path), exist_ok=True)
+            with open(scaler_path, "wb") as f:
+                pickle.dump(scaler, f)
+
+        df_train[edge_features] = scaler.transform(df_train[edge_features])
+        df_val_test_scaled = scaler.transform(df_val_test[edge_features])
+        df_val_test[edge_features] = np.clip(df_val_test_scaled, -10, 10)
+
+        df_val, df_test = train_test_split(
+            df_val_test,
+            test_size=0.5,
+            random_state=split_seed,
+            stratify=df_val_test["Attack"],
+        )
+
+        if "v3" in self.name:
+            df_train = df_train.sort_values(by="FLOW_START_MILLISECONDS")
+            df_val = df_val.sort_values(by="FLOW_START_MILLISECONDS")
+            df_test = df_test.sort_values(by="FLOW_START_MILLISECONDS")
+
+        unique_nodes = pd.concat(
+            [
+                df_train["IPV4_SRC_ADDR"],
+                df_train["IPV4_DST_ADDR"],
+                df_val["IPV4_SRC_ADDR"],
+                df_val["IPV4_DST_ADDR"],
+                df_test["IPV4_SRC_ADDR"],
+                df_test["IPV4_DST_ADDR"],
+            ]
+        ).unique()
+        node_map = {node: i for i, node in enumerate(unique_nodes)}
+        num_nodes = len(node_map)
+
+        self._save_test_attack_graph(df_test, edge_features, node_map, num_nodes)
+
+    def get_test_graph(self, include_attack_types=False):
+        if not include_attack_types:
+            return self.test_graph
+
+        if self.test_attack_graph is None:
+            self._ensure_test_attack_data()
+            payload = torch.load(self.test_attack_path)
+            self.test_attack_graph = payload["graph"][0]
+            self.test_attack_type_names = payload["attack_type_names"]
+
+        return self.test_attack_graph
 
     def _process(self):
         """Process the raw CSV data and create train/val/test splits"""
@@ -247,8 +409,9 @@ class NetFlowDataset:
                 num_nodes=num_nodes,
             )
 
-            # Save as list for compatibility
             torch.save([data], os.path.join(self.processed_dir, f"{split_name}.pt"))
+
+        self._save_test_attack_graph(df_test, edge_features, node_map, num_nodes)
 
         # Save seed information for cache validation
         seed_file = os.path.join(self.processed_dir, ".seed")

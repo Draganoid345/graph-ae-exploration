@@ -181,6 +181,11 @@ class Parser(argparse.ArgumentParser):
             help="If true, compute and store the precision-recall curve",
         )
         self.add_argument(
+            "--attack_plots",
+            action="store_true",
+            help="If true, generate anomaly score plots by attack type during testing",
+        )
+        self.add_argument(
             "--window_size",
             type=int,
             default=512,

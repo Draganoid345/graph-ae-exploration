@@ -11,6 +11,7 @@ import wandb
 from models.graphids import GraphIDS
 from utils.dataloaders import NetFlowDataset
 from utils.parser import Parser
+from utils.plots import plot_attack_score_distributions
 from utils.trainers import test, train_encoder
 
 # Suppress this warning: even if in prototype stage, it works correctly for our use case
@@ -19,6 +20,7 @@ warnings.filterwarnings(
 )
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
+# device = "cpu"
 
 
 def set_seed(seed):
@@ -26,6 +28,21 @@ def set_seed(seed):
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
+
+
+def build_link_loader(graph, fanout_list, batch_size, shuffle, num_workers, drop_last):
+    return LinkNeighborLoader(
+        data=graph,
+        num_neighbors=fanout_list,
+        edge_label_index=graph.edge_index,
+        edge_label=graph.edge_labels,
+        batch_size=batch_size,
+        shuffle=shuffle,
+        num_workers=num_workers,
+        pin_memory=True,
+        persistent_workers=False,
+        drop_last=drop_last,
+    )
 
 
 def main(run):
@@ -101,54 +118,30 @@ def main(run):
     recommended_workers = 0
     if start_epoch >= config.num_epochs or config.test:
         print("Model already trained")
-        test_loader = LinkNeighborLoader(
-            data=dataset.test_graph,
-            num_neighbors=fanout_list,
-            edge_label_index=dataset.test_graph.edge_index,
-            edge_label=dataset.test_graph.edge_labels,
-            batch_size=config.batch_size,
-            shuffle=shuffle,
-            num_workers=recommended_workers,
-            pin_memory=True,
-            persistent_workers=False,
-            drop_last=False,
-        )
     else:
-        train_loader = LinkNeighborLoader(
-            data=dataset.train_graph,
-            num_neighbors=fanout_list,
-            edge_label_index=dataset.train_graph.edge_index,
-            edge_label=dataset.train_graph.edge_labels,
-            batch_size=config.batch_size,
-            shuffle=shuffle,
-            num_workers=recommended_workers,
-            pin_memory=True,
-            persistent_workers=False,
-            drop_last=True,
+        train_loader = build_link_loader(
+            dataset.train_graph,
+            fanout_list,
+            config.batch_size,
+            shuffle,
+            recommended_workers,
+            True,
         )
-        val_loader = LinkNeighborLoader(
-            data=dataset.val_graph,
-            num_neighbors=fanout_list,
-            edge_label_index=dataset.val_graph.edge_index,
-            edge_label=dataset.val_graph.edge_labels,
-            batch_size=config.batch_size,
-            shuffle=shuffle,
-            num_workers=recommended_workers,
-            pin_memory=True,
-            persistent_workers=False,
-            drop_last=True,
+        val_loader = build_link_loader(
+            dataset.val_graph,
+            fanout_list,
+            config.batch_size,
+            shuffle,
+            recommended_workers,
+            True,
         )
-        test_loader = LinkNeighborLoader(
-            data=dataset.test_graph,
-            num_neighbors=fanout_list,
-            edge_label_index=dataset.test_graph.edge_index,
-            edge_label=dataset.test_graph.edge_labels,
-            batch_size=config.batch_size,
-            shuffle=shuffle,
-            num_workers=recommended_workers,
-            pin_memory=True,
-            persistent_workers=False,
-            drop_last=False,
+        test_loader = build_link_loader(
+            dataset.test_graph,
+            fanout_list,
+            config.batch_size,
+            shuffle,
+            recommended_workers,
+            False,
         )
         print("Starting training...")
         model, threshold = train_encoder(
@@ -167,14 +160,31 @@ def main(run):
             checkpoint,
         )
 
+    evaluation_test_graph = dataset.get_test_graph(
+        include_attack_types=config.attack_plots
+    )
+    evaluation_test_loader = build_link_loader(
+        evaluation_test_graph,
+        fanout_list,
+        config.batch_size,
+        False if config.attack_plots else shuffle,
+        recommended_workers,
+        False,
+    )
+
     print("Evaluating on test set...")
     test_f1, test_pr_auc, errors, test_labels, prediction_time = test(
         model,
-        test_loader,
+        evaluation_test_loader,
         config.ae_batch_size,
         config.window_size,
         device,
         threshold=threshold,
+    )
+    num_test_samples = max(int(test_labels.numel()), 1)
+    prediction_time_per_sample = prediction_time / num_test_samples
+    effective_threshold = (
+        float(threshold) if threshold is not None else float(errors.mean().item())
     )
     precision, recall, _ = precision_recall_curve(test_labels.cpu(), errors.cpu())
     if config.save_curve:
@@ -193,10 +203,28 @@ def main(run):
             precision=precision,
             recall=recall,
         )
-    test_pred = (errors > threshold).int()
+    test_pred = (errors > effective_threshold).int()
+    if config.attack_plots:
+        saved_plots = plot_attack_score_distributions(
+            errors,
+            test_labels,
+            evaluation_test_graph.edge_attack_ids.cpu(),
+            dataset.test_attack_type_names,
+            effective_threshold,
+            output_dir=os.path.join("figures", "attack_scores"),
+            dataset_name=config.dataset,
+            run_name=run.name,
+            ae_type=config.ae_type,
+            seed=config.seed,
+        )
+        print(f"Saved {len(saved_plots)} attack score plots to figures\\attack_scores")
     print(f"Test macro F1-score: {test_f1:.4f}")
     print(f"Test PR-AUC: {test_pr_auc:.4f}")
     print(f"Test prediction time: {prediction_time:.4f} seconds")
+    print(
+        "Test average prediction time per sample: "
+        f"{prediction_time_per_sample:.8f} seconds"
+    )
     if torch.cuda.is_available():
         peak_memory_mb = torch.cuda.max_memory_allocated() / (1024 * 1024)
         print(f"Peak GPU memory usage: {peak_memory_mb:.2f} MB")
@@ -206,8 +234,9 @@ def main(run):
         {
             "final_test_f1": test_f1,
             "final_test_pr_auc": test_pr_auc,
-            "test_threshold": threshold,
+            "test_threshold": effective_threshold,
             "test_prediction_time": prediction_time,
+            "test_prediction_time_per_sample": prediction_time_per_sample,
             "peak_gpu_memory_mb": peak_memory_mb,
             "Validation Confusion Matrix": wandb.plot.confusion_matrix(
                 y_true=test_labels.ravel().tolist(),
@@ -264,6 +293,7 @@ if __name__ == "__main__":
     run.config["reload_dataset"] = args.reload_dataset
     run.config["test"] = args.test
     run.config["save_curve"] = args.save_curve
+    run.config["attack_plots"] = args.attack_plots
     run.config["seed"] = args.seed
     run.config["wandb"] = args.wandb
 
