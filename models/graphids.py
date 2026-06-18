@@ -96,7 +96,7 @@ class SinusoidalPositionalEncoding(nn.Module):
         )
         pe[:, 0::2] = torch.sin(position * div_term)
         pe[:, 1::2] = torch.cos(position * div_term)
-        self.pe = pe
+        self.register_buffer("pe", pe)
 
     def forward(self, x):
         return x + self.pe[: x.size(1), :]

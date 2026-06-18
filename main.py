@@ -11,7 +11,7 @@ import wandb
 from models.graphids import GraphIDS
 from utils.dataloaders import NetFlowDataset
 from utils.parser import Parser
-from utils.plots import plot_attack_score_distributions
+from utils.plots import plot_attack_score_distributions, plot_precision_recall_auc_curve
 from utils.trainers import test, train_encoder
 
 # Suppress this warning: even if in prototype stage, it works correctly for our use case
@@ -188,21 +188,35 @@ def main(run):
     )
     precision, recall, _ = precision_recall_curve(test_labels.cpu(), errors.cpu())
     if config.save_curve:
-        run.log(
-            {
-                "Precision-Recall Curve": wandb.plot.pr_curve(
-                    y_true=test_labels.cpu().numpy(),
-                    y_probas=errors.cpu().numpy(),
-                    title="Precision-Recall Curve",
-                ),
-            }
-        )
         os.makedirs("curves", exist_ok=True)
         np.savez(
             f"curves/precision_recall_{run.name}.npz",
             precision=precision,
             recall=recall,
         )
+        saved_curve_path = plot_precision_recall_auc_curve(
+            precision,
+            recall,
+            test_pr_auc,
+            output_dir=os.path.join("figures", "curves"),
+            dataset_name=config.dataset,
+            run_name=run.name,
+            ae_type=config.ae_type,
+            seed=config.seed,
+        )
+        print(f"Saved PR-AUC plot to {saved_curve_path}")
+        try:
+            run.log(
+                {
+                    "Precision-Recall Curve": wandb.plot.pr_curve(
+                        y_true=test_labels.cpu().numpy(),
+                        y_probas=errors.cpu().numpy(),
+                        title="Precision-Recall Curve",
+                    ),
+                }
+            )
+        except Exception as exc:
+            print(f"Skipping W&B PR curve logging: {exc}")
     test_pred = (errors > effective_threshold).int()
     if config.attack_plots:
         saved_plots = plot_attack_score_distributions(
